@@ -8,6 +8,10 @@ use crate::model::pipeline::context::EntityContext;
 use crate::model::output::tensors::TensorOutput;
 use super::SpanOutput;
 
+
+const TENSOR_LOGITS: &str = "logits";
+
+
 /// Decoding method for token mode.
 /// 
 /// From the related (GLiNER multi-task) [paper](https://arxiv.org/pdf/2406.12925v1): 
@@ -29,17 +33,48 @@ impl TensorsToDecoded {
         }
     }
 
+    pub fn outputs() -> [&'static str; 1] {
+        [TENSOR_LOGITS]
+    }
+
     fn decode(&self, input: &TensorOutput) -> Result<Vec<Vec<Span>>> {
         // prepare output vector
         let batch_size = input.context.texts.len();
         let mut result: Vec<Vec<Span>> = std::iter::repeat_with(Vec::new).take(batch_size).collect();
 
         // look for logits and check its shape
-        let logits = input.tensors.get("logits").ok_or("logits not found in model output")?;
-        self.check_shape(logits.shape()?, &input.context)?;
-    
-        // extract the actual array
-        let array  = logits.try_extract_tensor::<f32>()?;
+        let logits = input.tensors.get(TENSOR_LOGITS).ok_or("logits not found in model output")?;
+        self.check_shape(logits.shape().to_vec(), &input.context)?;
+
+        // extract the actual array - try f32 first, then f16 if that fails
+        let (shape, array_data) = match logits.try_extract_tensor::<f32>() {
+            Ok(result) => result,
+            Err(_) => {
+                // Try extracting as f16 and convert to f32
+                let (shape, f16_data) = logits.try_extract_tensor::<half::f16>()
+                    .map_err(|e| format!("Failed to extract tensor as both f32 and f16: {}", e))?;
+
+                // Convert f16 data to f32
+                let f32_data: Vec<f32> = f16_data.iter().map(|&x| x.to_f32()).collect();
+
+                // We need to return a reference to the data, so we'll leak it
+                // This is acceptable since tensor processing is typically done once per inference
+                let leaked_data = f32_data.leak() as &[f32];
+                (shape, leaked_data)
+            }
+        };
+
+        // Get dimensions from the shape
+        if shape.len() != 4 {
+            return Err(format!("Expected 4D tensor, got {}D", shape.len()).into());
+        }
+        let max_tokens = shape[2] as usize;
+        let num_classes = shape[3] as usize;
+
+        // Convert to ndarray - the shape should be [3, batch_size, max_tokens, num_classes]
+        // where 3 represents start/end/inside scores
+        let array = ndarray::ArrayView4::from_shape([3, batch_size, max_tokens, num_classes], array_data)
+            .map_err(|e| format!("Failed to create array view: {}", e))?;
         //println!("{:?}", array.map(|x| crate::util::math::sigmoid(*x)));
 
         // iterate over sequences

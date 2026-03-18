@@ -1,26 +1,35 @@
-use ort::session::SessionInputs;
+use ort::session::input::SessionInputs;
+use ort::{inputs, value::Tensor};
 use composable::Composable;
 use crate::util::result::Result;
 use super::super::encoded::EncodedInput;
 use super::super::super::pipeline::context::EntityContext;
 
+
+const TENSOR_INPUT_IDS: &str = "input_ids";
+const TENSOR_ATTENTION_MASK: &str = "attention_mask";
+const TENSOR_WORD_MASK: &str = "words_mask";
+const TENSOR_TEXT_LENGTHS: &str = "text_lengths";
+
+
 /// Ready-for-inference tensors (token mode)
 pub struct TokenTensors<'a> {
     pub tensors: SessionInputs<'a, 'a>,
-    pub context: EntityContext,    
+    pub context: EntityContext,
 }
 
 impl TokenTensors<'_> {
 
     pub fn from(encoded: EncodedInput) -> Result<Self> {
-        let inputs = ort::inputs!{
-            "input_ids" => encoded.input_ids,
-            "attention_mask" => encoded.attention_masks,
-            "words_mask" => encoded.word_masks,
-            "text_lengths" => encoded.text_lengths,
-        }?;
+        // Create owned tensors from the encoded data
+        let inputs = inputs![
+            TENSOR_INPUT_IDS => Tensor::from_array(encoded.input_ids.clone())?,
+            TENSOR_ATTENTION_MASK => Tensor::from_array(encoded.attention_masks.clone())?,
+            TENSOR_WORD_MASK => Tensor::from_array(encoded.word_masks.clone())?,
+            TENSOR_TEXT_LENGTHS => Tensor::from_array(encoded.text_lengths.clone())?,
+        ];
         Ok(Self {
-            tensors: inputs.into(),
+            tensors: SessionInputs::from(inputs),
             context: EntityContext { 
                 texts: encoded.texts, 
                 tokens: encoded.tokens, 
@@ -28,6 +37,10 @@ impl TokenTensors<'_> {
                 num_words: encoded.num_words 
             },            
         })
+    }
+
+    pub fn inputs() -> [&'static str; 4] {
+        [TENSOR_INPUT_IDS, TENSOR_ATTENTION_MASK, TENSOR_WORD_MASK, TENSOR_TEXT_LENGTHS]
     }
 
 }

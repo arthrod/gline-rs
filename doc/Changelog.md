@@ -5,15 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [0.9.4] - UNRELEASED
+## [1.0.0] - 2025-06-22
+
+### Fixed 
+
+- Pin the `rc.9` version of `ort-sys` (`ort` was not doing so before `rc.10`, which would break builds of crates that depend on earlier versions, see [pykeio/ort#399](https://github.com/pykeio/ort/issues/399)).
+
+
+## [0.9.4] - 2025-03-30
 
 ### Fixed
 
-* Fix words mask when the first non-label word is encoded as multiple tokens (PR [#6](https://github.com/fbilhaut/gline-rs/pull/6)).
+- Fix words mask when the first non-label word is encoded as multiple tokens (PR [#6](https://github.com/fbilhaut/gline-rs/pull/6)).
 
 ### Added
 
-* Basic github CI workflow (PR [#7](https://github.com/fbilhaut/gline-rs/pull/7)).
+- Add the ability to load a model from memory ([PR#9](https://github.com/fbilhaut/gline-rs/pull/9)).
+- Basic github CI workflow (PR [#7](https://github.com/fbilhaut/gline-rs/pull/7)).
+- The token and span pipelines now expose the expected input/output tensors so `orp` can check if they are consistent with the actual model.
+
+### Changed
+
+- Switch to `orp` version `0.9.2`.
+- Move the `examples` directory from `src` to `.` (standard location Cargo-wise).
 
 
 ## [0.9.3] - 2025-03-08

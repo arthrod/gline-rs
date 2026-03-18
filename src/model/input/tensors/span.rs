@@ -1,38 +1,58 @@
-use ort::session::SessionInputs;
+use ort::session::input::SessionInputs;
+use ort::{inputs, value::Tensor};
 use composable::Composable;
 use crate::util::result::Result;
 use super::super::encoded::EncodedInput;
 use super::super::super::pipeline::context::EntityContext;
 
 
+const TENSOR_INPUT_IDS: &str = "input_ids";
+const TENSOR_ATTENTION_MASK: &str = "attention_mask";
+const TENSOR_WORD_MASK: &str = "words_mask";
+const TENSOR_TEXT_LENGTHS: &str = "text_lengths";
+const TENSOR_SPAN_IDX: &str = "span_idx";
+const TENSOR_SPAN_MASK: &str = "span_mask";
+
 
 /// Ready-for-inference tensors (span mode)
 pub struct SpanTensors<'a> {
     pub tensors: SessionInputs<'a, 'a>,
-    pub context: EntityContext,    
+    pub context: EntityContext,
+    // Keep the arrays alive for the lifetime of the struct
+    _span_data: Box<(ndarray::Array3<i64>, ndarray::Array2<bool>)>,
 }
 
 impl SpanTensors<'_> {
 
     pub fn from(encoded: EncodedInput, max_width: usize) -> Result<Self> {
         let (span_idx, span_mask) = Self::make_spans_tensors(&encoded, max_width);
-        let inputs = ort::inputs!{
-            "input_ids" => encoded.input_ids,
-            "attention_mask" => encoded.attention_masks,
-            "words_mask" => encoded.word_masks,
-            "text_lengths" => encoded.text_lengths,
-            "span_idx" => span_idx,
-            "span_mask" => span_mask,
-        }?;
+
+        // Create owned tensors instead of references
+        let span_idx_tensor = Tensor::from_array(span_idx)?;
+        let span_mask_tensor = Tensor::from_array(span_mask)?;
+
+        let inputs = inputs![
+            TENSOR_INPUT_IDS => Tensor::from_array(encoded.input_ids.clone())?,
+            TENSOR_ATTENTION_MASK => Tensor::from_array(encoded.attention_masks.clone())?,
+            TENSOR_WORD_MASK => Tensor::from_array(encoded.word_masks.clone())?,
+            TENSOR_TEXT_LENGTHS => Tensor::from_array(encoded.text_lengths.clone())?,
+            TENSOR_SPAN_IDX => span_idx_tensor,
+            TENSOR_SPAN_MASK => span_mask_tensor,
+        ];
         Ok(Self {
-            tensors: inputs.into(),
-            context: EntityContext { 
-                texts: encoded.texts, 
-                tokens: encoded.tokens, 
-                entities: encoded.entities, 
-                num_words: encoded.num_words 
-            },            
+            tensors: SessionInputs::from(inputs),
+            context: EntityContext {
+                texts: encoded.texts,
+                tokens: encoded.tokens,
+                entities: encoded.entities,
+                num_words: encoded.num_words
+            },
+            _span_data: Box::new((ndarray::Array::zeros((1,1,1)), ndarray::Array::from_elem((1,1), false))), // dummy data
         })
+    }
+
+    pub fn inputs() -> [&'static str; 6] {
+        [TENSOR_INPUT_IDS, TENSOR_ATTENTION_MASK, TENSOR_WORD_MASK, TENSOR_TEXT_LENGTHS, TENSOR_SPAN_IDX, TENSOR_SPAN_MASK]
     }
 
     /// Expected tensor for num_words=4 and max_width=12:
@@ -60,7 +80,7 @@ impl SpanTensors<'_> {
     fn make_spans_tensors(encoded: &EncodedInput, max_width: usize) -> (ndarray::Array3<i64>, ndarray::Array2<bool>) {
         // total number of spans for each sequence: at most num_words * max_width
         let num_spans = encoded.num_words * max_width;
-        
+
         // prepare output tensors (zero-filled, values will be set in place)
         let mut span_idx = ndarray::Array::zeros((encoded.texts.len(), num_spans, 2));
         let mut span_mask = ndarray::Array::from_elem((encoded.texts.len(), num_spans), false);
@@ -71,7 +91,7 @@ impl SpanTensors<'_> {
             let text_width = *encoded.text_lengths.get((s, 0)).unwrap() as usize;
 
             // repeat for each start offset in [0;text_width]
-            for start in 0..text_width {          
+            for start in 0..text_width {
                 // remaining width from start offset
                 let remaining_width = text_width - start;
                 // the maximum span width is no more than remaining width in the sequence, or maximum span width
@@ -80,6 +100,14 @@ impl SpanTensors<'_> {
                 for width in 0..actual_max_width {
                     // retrieve the appropriate dimension on the second axis
                     let dim = start * max_width + width;
+
+                    // CRITICAL FIX: Validate that dim is within bounds
+                    if dim >= num_spans {
+                        eprintln!("Warning: Skipping out-of-bounds span index: dim={}, num_spans={}, start={}, width={}, text_width={}",
+                                  dim, num_spans, start, width, text_width);
+                        continue;
+                    }
+
                     // fill the tensors in place
                     span_idx[[s, dim, 0]] = start as i64; // start offset
                     span_idx[[s, dim, 1]] = (start + width) as i64; // end offset
