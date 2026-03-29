@@ -23,7 +23,7 @@ impl EntityContext {
         let end_token = sequence.get(end_token).ok_or(IndexError::new("meta.tokens[]", end_token))?;
         let end_offset = end_token.end();
         let text = &self.texts.get(sequence_id).ok_or(IndexError::new("meta.texts", sequence_id))?;
-        let text = text[start_offset..end_offset].to_string();
+        let text: String = text.chars().skip(start_offset).take(end_offset - start_offset).collect();
         let class = self.entities.get(class).ok_or(IndexError::new("meta.entities", class))?.to_string();
         Ok(Span::new(
             sequence_id, 
